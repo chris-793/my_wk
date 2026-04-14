@@ -1,0 +1,21 @@
+spring:
+  application:
+    name: mywiki-backend
+  datasource:
+    url: jdbc:postgresql://localhost:5432/mywiki
+    username: postgres
+    password: postgres
+    driver-class-name: org.postgresql.Driver
+
+mybatis-plus:
+  configuration:
+    map-underscore-to-camel-case: true
+    log-impl: org.apache.ibatis.logging.stdout.StdOutImpl
+
+server:
+  port: 8080
+
+jwt:
+  secret: "replace-this-with-a-secure-256-bit-secret-key-for-mywiki"
+  expiration-minutes: 120
+  refresh-expiration-days: 7
