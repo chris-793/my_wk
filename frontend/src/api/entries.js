@@ -15,6 +15,12 @@ export const entryApi = {
   list(params = {}) {
     return apiClient.get(`/api/entries${buildQuery(params)}`)
   },
+  listCategories(params = {}) {
+    return apiClient.get(`/api/entries/categories${buildQuery(params)}`)
+  },
+  getCategoryDetail(slug, params = {}) {
+    return apiClient.get(`/api/entries/categories/slug/${slug}${buildQuery(params)}`)
+  },
   getBySlug(slug) {
     return apiClient.get(`/api/entries/slug/${slug}`)
   },

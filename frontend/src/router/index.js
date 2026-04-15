@@ -3,6 +3,8 @@ import { useAuthStore } from '../stores/auth'
 import HomeView from '../views/HomeView.vue'
 import LoginView from '../views/LoginView.vue'
 import SearchView from '../views/SearchView.vue'
+import CategoryListView from '../views/CategoryListView.vue'
+import CategoryDetailView from '../views/CategoryDetailView.vue'
 import AnimalTownView from '../views/AnimalTownView.vue'
 import EntryDetailView from '../views/EntryDetailView.vue'
 import EntryEditorView from '../views/EntryEditorView.vue'
@@ -14,6 +16,8 @@ const router = createRouter({
     { path: '/', name: 'home', component: HomeView },
     { path: '/login', name: 'login', component: LoginView },
     { path: '/search', name: 'search', component: SearchView },
+    { path: '/categories', name: 'category-list', component: CategoryListView },
+    { path: '/categories/:slug', name: 'category-detail', component: CategoryDetailView, props: true },
     { path: '/games/animal-town', name: 'animal-town', component: AnimalTownView },
     { path: '/entries/new', name: 'entry-create', component: EntryEditorView, meta: { requiresAuth: true } },
     { path: '/entries/:slug', name: 'entry-detail', component: EntryDetailView, props: true },

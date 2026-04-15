@@ -26,6 +26,33 @@
         </label>
 
         <label>
+          分类
+          <input
+            v-model.trim="form.categoryText"
+            list="editor-category-options"
+            class="field"
+            placeholder="多个分类用中文逗号或英文逗号分隔"
+          />
+          <datalist id="editor-category-options">
+            <option v-for="item in categoryOptions" :key="item.slug" :value="item.name">
+              {{ item.name }}
+            </option>
+          </datalist>
+        </label>
+
+        <div v-if="topCategories.length" class="search-chips">
+          <button
+            v-for="item in topCategories"
+            :key="item.slug"
+            class="chip-button"
+            type="button"
+            @click="appendCategory(item.name)"
+          >
+            {{ item.name }} · {{ item.entryCount }}
+          </button>
+        </div>
+
+        <label>
           状态
           <select v-model="form.status" class="field">
             <option value="DRAFT">草稿</option>
@@ -80,6 +107,13 @@ const props = defineProps({
 
 const DEFAULT_CREATE_MARKDOWN = '# 新词条\n'
 
+const TEMPLATE_CATEGORY_FALLBACKS = {
+  'animal-town-template-character-sheet': ['动物迷城', '角色'],
+  'animal-town-template-map-node': ['动物迷城', '地图'],
+  'animal-town-template-quest-flow': ['动物迷城', '任务'],
+  'animal-town-template-ending-requirements': ['动物迷城', '结局']
+}
+
 const authStore = useAuthStore()
 authStore.hydrate()
 
@@ -89,6 +123,7 @@ const form = reactive({
   title: '',
   slug: '',
   summary: '',
+  categoryText: '',
   status: 'PUBLISHED',
   contentMarkdown: DEFAULT_CREATE_MARKDOWN
 })
@@ -98,10 +133,11 @@ const previewPending = ref(false)
 const errorMessage = ref('')
 const previewHtml = ref('<pre class="wiki-rendered"></pre>')
 const lastPrefilledTitle = ref('')
-const activeTemplateSlug = ref('')
 const activeTemplateName = ref('')
 const lastGeneratedMarkdown = ref(DEFAULT_CREATE_MARKDOWN)
+const categoryOptions = ref([])
 const isCreate = computed(() => !props.id)
+const topCategories = computed(() => categoryOptions.value.slice(0, 8))
 
 let previewTimer = null
 
@@ -117,6 +153,7 @@ async function loadEntryForEdit() {
     form.title = detail.title
     form.slug = detail.slug
     form.summary = detail.summary || ''
+    form.categoryText = toCategoryText(detail.categories)
     form.status = detail.status
     form.contentMarkdown = detail.contentMarkdown
     schedulePreview()
@@ -125,20 +162,38 @@ async function loadEntryForEdit() {
   }
 }
 
+async function loadCategoryOptions() {
+  try {
+    categoryOptions.value = await entryApi.listCategories({ limit: 30 })
+  } catch {
+    categoryOptions.value = []
+  }
+}
+
 async function submit() {
   pending.value = true
   errorMessage.value = ''
 
+  const payload = {
+    title: form.title,
+    slug: form.slug,
+    summary: form.summary,
+    categories: parseCategories(form.categoryText),
+    status: form.status,
+    contentMarkdown: form.contentMarkdown
+  }
+
   try {
     let result
     if (isCreate.value) {
-      result = await entryApi.create(authStore.accessToken, form)
+      result = await entryApi.create(authStore.accessToken, payload)
     } else {
       result = await entryApi.update(authStore.accessToken, props.id, {
-        title: form.title,
-        summary: form.summary,
-        status: form.status,
-        contentMarkdown: form.contentMarkdown
+        title: payload.title,
+        summary: payload.summary,
+        categories: payload.categories,
+        status: payload.status,
+        contentMarkdown: payload.contentMarkdown
       })
     }
     router.push(`/entries/${result.slug}`)
@@ -166,7 +221,6 @@ async function applyCreatePrefill(rawTitle, rawTemplateSlug) {
     return
   }
 
-  activeTemplateSlug.value = ''
   activeTemplateName.value = ''
 }
 
@@ -201,10 +255,15 @@ async function applyTemplatePrefill(templateSlug, title) {
     }
 
     if (!form.summary) {
-      form.summary = `基于模板“${template.title}”初始化`
+      form.summary = template.summary || `基于模板“${template.title}”初始化`
     }
 
-    activeTemplateSlug.value = templateSlug
+    if (!form.categoryText) {
+      form.categoryText = toCategoryText(
+        resolveTemplateCategories(templateSlug, extractCategoryNames(template.categories))
+      )
+    }
+
     activeTemplateName.value = template.title
   } catch (error) {
     errorMessage.value = error.message
@@ -230,6 +289,60 @@ function generateSlug(title) {
     .replace(/[^\p{Letter}\p{Number}\s-]+/gu, '')
     .replace(/\s+/g, '-')
     .replace(/-+/g, '-')
+}
+
+function parseCategories(value) {
+  if (!value) {
+    return []
+  }
+
+  return [...new Set(
+    value
+      .split(/[，,]/)
+      .map((item) => item.trim())
+      .filter(Boolean)
+  )]
+}
+
+function formatCategories(categories) {
+  return Array.isArray(categories) && categories.length ? categories.join('，') : ''
+}
+
+function appendCategory(categoryName) {
+  const categories = parseCategories(form.categoryText)
+  if (!categories.includes(categoryName)) {
+    categories.push(categoryName)
+  }
+  form.categoryText = toCategoryText(categories)
+}
+
+function resolveTemplateCategories(templateSlug, categories) {
+  if (Array.isArray(categories) && categories.length) {
+    return categories
+  }
+  return TEMPLATE_CATEGORY_FALLBACKS[templateSlug] || []
+}
+
+function toCategoryText(categories) {
+  const names = extractCategoryNames(categories)
+  return names.length ? names.join(', ') : ''
+}
+
+function extractCategoryNames(categories) {
+  if (!Array.isArray(categories) || categories.length === 0) {
+    return []
+  }
+
+  return [...new Set(
+    categories
+      .map((item) => {
+        if (typeof item === 'string') {
+          return item.trim()
+        }
+        return item?.name?.trim?.() || ''
+      })
+      .filter(Boolean)
+  )]
 }
 
 function schedulePreview() {
@@ -270,7 +383,10 @@ function handlePreviewLinkClick(event) {
   router.push(href)
 }
 
-onMounted(loadEntryForEdit)
+onMounted(async () => {
+  await Promise.all([loadCategoryOptions(), loadEntryForEdit()])
+})
+
 watch(() => form.contentMarkdown, schedulePreview)
 watch(
   () => [route.query.title, route.query.templateSlug],
@@ -279,6 +395,7 @@ watch(
     schedulePreview()
   }
 )
+
 onBeforeUnmount(() => {
   if (previewTimer) {
     clearTimeout(previewTimer)

@@ -12,6 +12,8 @@ import com.rfgz.mywiki.modules.wiki.dto.EntryPreviewResponse;
 import com.rfgz.mywiki.modules.wiki.dto.EntryRollbackRequest;
 import com.rfgz.mywiki.modules.wiki.dto.EntryUpdateRequest;
 import com.rfgz.mywiki.modules.wiki.dto.EntryVersionResponse;
+import com.rfgz.mywiki.modules.wiki.dto.WikiCategoryDetailResponse;
+import com.rfgz.mywiki.modules.wiki.dto.WikiCategoryOptionResponse;
 import com.rfgz.mywiki.modules.wiki.service.EntryService;
 import jakarta.validation.Valid;
 import java.util.List;
@@ -74,6 +76,7 @@ public class EntryController {
     @GetMapping
     public ApiResponse<EntryListResponse> listEntries(
         @RequestParam(required = false) String keyword,
+        @RequestParam(required = false) String category,
         @RequestParam(required = false) String status,
         @RequestParam(required = false) Boolean publishedOnly,
         @RequestParam(defaultValue = "updatedAt") String sortBy,
@@ -83,6 +86,36 @@ public class EntryController {
     ) {
         return ApiResponse.success(entryService.listEntries(
             keyword,
+            category,
+            status,
+            publishedOnly,
+            sortBy,
+            sortOrder,
+            page,
+            pageSize
+        ));
+    }
+
+    @GetMapping("/categories")
+    public ApiResponse<List<WikiCategoryOptionResponse>> listCategories(
+        @RequestParam(required = false) String keyword,
+        @RequestParam(defaultValue = "20") Integer limit
+    ) {
+        return ApiResponse.success(entryService.listCategories(keyword, limit));
+    }
+
+    @GetMapping("/categories/slug/{slug}")
+    public ApiResponse<WikiCategoryDetailResponse> getCategoryDetail(
+        @PathVariable String slug,
+        @RequestParam(required = false) String status,
+        @RequestParam(required = false) Boolean publishedOnly,
+        @RequestParam(defaultValue = "updatedAt") String sortBy,
+        @RequestParam(defaultValue = "desc") String sortOrder,
+        @RequestParam(defaultValue = "1") Integer page,
+        @RequestParam(defaultValue = "12") Integer pageSize
+    ) {
+        return ApiResponse.success(entryService.getCategoryDetail(
+            slug,
             status,
             publishedOnly,
             sortBy,

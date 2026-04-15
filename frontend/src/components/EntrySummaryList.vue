@@ -1,27 +1,45 @@
 <template>
   <div class="entry-list">
-    <RouterLink
+    <article
       v-for="item in items"
       :key="item.id"
       class="entry-list-item"
-      :to="`/entries/${item.slug}`"
+      role="link"
+      tabindex="0"
+      @click="openEntry(item.slug)"
+      @keydown.enter.prevent="openEntry(item.slug)"
+      @keydown.space.prevent="openEntry(item.slug)"
     >
       <div class="entry-list-top">
         <strong v-html="highlightText(item.title)"></strong>
         <span class="status-pill">{{ formatStatus(item.status) }}</span>
       </div>
+
+      <div v-if="item.categories?.length" class="hero-actions">
+        <button
+          v-for="category in item.categories"
+          :key="`${item.id}-${category.slug}`"
+          class="filter-pill filter-pill-soft"
+          type="button"
+          @click.stop="openCategory(category.slug)"
+        >
+          {{ category.name }}
+        </button>
+      </div>
+
       <p class="entry-list-summary" v-html="highlightText(truncateSummary(item.summary || '暂无版本说明'))"></p>
+
       <div class="entry-meta">
         <span v-html="highlightLabelValue('slug：', item.slug)"></span>
         <span>版本 v{{ item.currentVersion }}</span>
         <span>更新于 {{ formatDate(item.updatedAt) }}</span>
       </div>
-    </RouterLink>
+    </article>
   </div>
 </template>
 
 <script setup>
-import { RouterLink } from 'vue-router'
+import { useRouter } from 'vue-router'
 
 const props = defineProps({
   items: {
@@ -33,6 +51,8 @@ const props = defineProps({
     default: ''
   }
 })
+
+const router = useRouter()
 
 const statusLabels = {
   DRAFT: '草稿',
@@ -90,5 +110,13 @@ function highlightText(text) {
 
 function highlightLabelValue(label, value) {
   return `${escapeHtml(label)}${highlightText(value)}`
+}
+
+function openEntry(slug) {
+  router.push(`/entries/${slug}`)
+}
+
+function openCategory(slug) {
+  router.push({ name: 'category-detail', params: { slug } })
 }
 </script>

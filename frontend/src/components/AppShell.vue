@@ -20,6 +20,7 @@
         <RouterLink class="nav-link" to="/">首页</RouterLink>
         <RouterLink class="nav-link" to="/games/animal-town">动物迷城</RouterLink>
         <RouterLink class="nav-link" to="/search">搜索页</RouterLink>
+        <RouterLink class="nav-link" to="/categories">分类页</RouterLink>
         <RouterLink class="nav-link" to="/entries/new">新建词条</RouterLink>
         <RouterLink v-if="!authStore.isAuthenticated" class="nav-link nav-cta" to="/login">登录</RouterLink>
         <button v-else class="nav-link nav-button" type="button" @click="handleLogout">

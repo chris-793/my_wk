@@ -5,8 +5,18 @@
         <p class="eyebrow">词条</p>
         <h1>{{ entry.title }}</h1>
         <p class="muted">
-          状态 {{ formatStatus(entry.status) }} · 当前版本 v{{ entry.currentVersion }} · 编辑者 #{{ entry.editorId }}
+          状态 {{ formatStatus(entry.status) }} / 当前版本 v{{ entry.currentVersion }} / 编辑者 #{{ entry.editorId }}
         </p>
+        <div v-if="entry.categories?.length" class="hero-actions">
+          <RouterLink
+            v-for="category in entry.categories"
+            :key="category.slug"
+            class="filter-pill filter-pill-soft"
+            :to="{ name: 'category-detail', params: { slug: category.slug } }"
+          >
+            {{ category.name }}
+          </RouterLink>
+        </div>
       </div>
       <div class="entry-actions">
         <RouterLink
@@ -52,7 +62,7 @@
             >
               <strong>{{ linkedEntry.title }}</strong>
               <span class="muted">{{ linkedEntry.summary || '暂无摘要' }}</span>
-              <small class="entry-meta">状态 {{ formatStatus(linkedEntry.status) }} · v{{ linkedEntry.currentVersion }}</small>
+              <small class="entry-meta">状态 {{ formatStatus(linkedEntry.status) }} / v{{ linkedEntry.currentVersion }}</small>
             </RouterLink>
           </div>
           <div v-else class="empty-state">

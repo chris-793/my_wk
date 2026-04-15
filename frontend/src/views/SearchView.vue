@@ -5,7 +5,7 @@
       <div class="search-head">
         <div>
           <h1>搜索知识库</h1>
-          <p class="muted">按词条标题或 slug 检索，快速进入需要维护的内容。</p>
+          <p class="muted">按标题、slug 或分类快速定位你要维护的词条。</p>
         </div>
         <RouterLink class="ghost-button" to="/">返回首页</RouterLink>
       </div>
@@ -14,14 +14,33 @@
         <input
           v-model.trim="keyword"
           class="field hero-search-input"
-          placeholder="输入关键词，例如：java、spring、wiki"
+          placeholder="输入关键词，例如：Spring、维基、动物迷城"
         />
         <button class="primary-button" type="submit" :disabled="loading">
           {{ loading ? '搜索中...' : '开始搜索' }}
         </button>
       </form>
 
+      <div class="hero-actions">
+        <RouterLink class="ghost-button" to="/categories">查看分类总览</RouterLink>
+      </div>
+
       <div class="search-filter-row">
+        <label class="filter-field">
+          <span>分类筛选</span>
+          <input
+            v-model.trim="category"
+            list="wiki-category-options"
+            class="field field-compact"
+            placeholder="例如：角色、任务、地图"
+          />
+          <datalist id="wiki-category-options">
+            <option v-for="item in categoryOptions" :key="item.slug" :value="item.name">
+              {{ item.name }}
+            </option>
+          </datalist>
+        </label>
+
         <label class="filter-field">
           <span>状态筛选</span>
           <select v-model="status" class="field field-compact">
@@ -59,6 +78,18 @@
         </label>
       </div>
 
+      <div v-if="topCategories.length" class="search-chips">
+        <button
+          v-for="item in topCategories"
+          :key="item.slug"
+          class="chip-button"
+          type="button"
+          @click="applyCategory(item.name)"
+        >
+          {{ item.name }} · {{ item.entryCount }}
+        </button>
+      </div>
+
       <div v-if="recentKeywords.length" class="search-chips">
         <button
           v-for="item in recentKeywords"
@@ -81,8 +112,9 @@
         <span class="results-badge">{{ total }} 条</span>
       </div>
 
-      <div class="filter-bar" v-if="hasActiveFilters || total > 0">
+      <div v-if="hasActiveFilters || total > 0" class="filter-bar">
         <span v-if="activeKeyword" class="filter-pill">关键词：{{ activeKeyword }}</span>
+        <span v-if="activeCategory" class="filter-pill">分类：{{ activeCategory }}</span>
         <span v-if="activeStatus" class="filter-pill">状态：{{ formatStatus(activeStatus) }}</span>
         <span class="filter-pill">排序：{{ sortLabel }}</span>
         <span class="filter-pill filter-pill-soft">每页：{{ activePageSize }} 条</span>
@@ -97,7 +129,7 @@
         <EmptyStatePanel
           icon="..."
           title="正在搜索"
-          description="我们正在匹配标题和 slug，请稍候。"
+          description="正在匹配标题、slug 与分类，请稍候。"
         />
       </div>
       <p v-else-if="errorMessage" class="error-text">{{ errorMessage }}</p>
@@ -140,7 +172,9 @@ import { loadRecentSearches, saveRecentSearch } from '../utils/searchHistory'
 
 const route = useRoute()
 const router = useRouter()
+
 const keyword = ref('')
+const category = ref('')
 const status = ref('')
 const publishedOnly = ref(false)
 const sortKey = ref('updatedAt:desc')
@@ -149,8 +183,10 @@ const loading = ref(false)
 const errorMessage = ref('')
 const listData = ref({ items: [], total: 0, page: 1, pageSize: 12, totalPages: 0, hasNext: false })
 const recentKeywords = ref([])
+const categoryOptions = ref([])
 
 const activeKeyword = computed(() => route.query.keyword?.toString().trim() || '')
+const activeCategory = computed(() => route.query.category?.toString().trim() || '')
 const activeStatus = computed(() => route.query.status?.toString().trim() || '')
 const activePublishedOnly = computed(() => route.query.publishedOnly === 'true')
 const activeSortBy = computed(() => route.query.sortBy?.toString().trim() || 'updatedAt')
@@ -166,8 +202,10 @@ const currentPage = computed(() => {
 const items = computed(() => listData.value.items || [])
 const total = computed(() => listData.value.total || 0)
 const totalPages = computed(() => listData.value.totalPages || 0)
+const topCategories = computed(() => categoryOptions.value.slice(0, 8))
 const hasActiveFilters = computed(() => Boolean(
   activeKeyword.value
+  || activeCategory.value
   || activeStatus.value
   || activePublishedOnly.value
   || activeSortBy.value !== 'updatedAt'
@@ -203,6 +241,9 @@ const emptyDescription = computed(() => {
   if (activeKeyword.value) {
     return `没有找到与“${activeKeyword.value}”相关的词条，可以换个关键词再试试。`
   }
+  if (activeCategory.value) {
+    return `当前没有命中分类“${activeCategory.value}”的词条。`
+  }
   if (activeStatus.value || activePublishedOnly.value) {
     return '当前筛选条件下没有匹配词条，可以放宽条件后再试。'
   }
@@ -221,9 +262,11 @@ function parseSortKey(value) {
 async function loadEntries() {
   loading.value = true
   errorMessage.value = ''
+
   try {
     listData.value = await entryApi.list({
       keyword: activeKeyword.value,
+      category: activeCategory.value,
       status: activeStatus.value,
       publishedOnly: activePublishedOnly.value,
       sortBy: activeSortBy.value,
@@ -238,15 +281,25 @@ async function loadEntries() {
   }
 }
 
+async function loadCategories() {
+  try {
+    categoryOptions.value = await entryApi.listCategories({ limit: 30 })
+  } catch {
+    categoryOptions.value = []
+  }
+}
+
 function submitSearch() {
   if (keyword.value) {
     recentKeywords.value = saveRecentSearch(keyword.value)
   }
+
   const { sortBy, sortOrder } = parseSortKey(sortKey.value)
   router.push({
     name: 'search',
     query: buildQuery({
       keyword: keyword.value,
+      category: category.value,
       status: status.value,
       publishedOnly: publishedOnly.value ? 'true' : '',
       sortBy,
@@ -262,8 +315,14 @@ function applyRecentKeyword(value) {
   submitSearch()
 }
 
+function applyCategory(value) {
+  category.value = value
+  submitSearch()
+}
+
 function clearSearch() {
   keyword.value = ''
+  category.value = ''
   status.value = ''
   publishedOnly.value = false
   sortKey.value = 'updatedAt:desc'
@@ -276,6 +335,7 @@ function changePage(page) {
     name: 'search',
     query: buildQuery({
       keyword: activeKeyword.value,
+      category: activeCategory.value,
       status: activeStatus.value,
       publishedOnly: activePublishedOnly.value ? 'true' : '',
       sortBy: activeSortBy.value,
@@ -293,9 +353,19 @@ function buildQuery(params) {
 }
 
 watch(
-  () => [route.query.keyword, route.query.status, route.query.publishedOnly, route.query.sortBy, route.query.sortOrder, route.query.page, route.query.pageSize],
+  () => [
+    route.query.keyword,
+    route.query.category,
+    route.query.status,
+    route.query.publishedOnly,
+    route.query.sortBy,
+    route.query.sortOrder,
+    route.query.page,
+    route.query.pageSize
+  ],
   () => {
     keyword.value = activeKeyword.value
+    category.value = activeCategory.value
     status.value = activeStatus.value
     publishedOnly.value = activePublishedOnly.value
     sortKey.value = `${activeSortBy.value}:${activeSortOrder.value}`
@@ -307,10 +377,12 @@ watch(
 onMounted(() => {
   recentKeywords.value = loadRecentSearches()
   keyword.value = activeKeyword.value
+  category.value = activeCategory.value
   status.value = activeStatus.value
   publishedOnly.value = activePublishedOnly.value
   sortKey.value = `${activeSortBy.value}:${activeSortOrder.value}`
   pageSize.value = activePageSize.value
+  loadCategories()
   loadEntries()
 })
 </script>

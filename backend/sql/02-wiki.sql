@@ -73,6 +73,26 @@ create table if not exists entry_audit_log (
         foreign key (operator_id) references app_user(id)
 );
 
+create table if not exists wiki_category (
+    id          bigserial primary key,
+    name        varchar(50) not null unique,
+    slug        varchar(100) not null unique,
+    created_at  timestamp not null default current_timestamp,
+    updated_at  timestamp not null default current_timestamp
+);
+
+create table if not exists entry_category (
+    id          bigserial primary key,
+    entry_id     bigint not null,
+    category_id  bigint not null,
+    created_at   timestamp not null default current_timestamp,
+    constraint fk_entry_category_entry
+        foreign key (entry_id) references entry(id) on delete cascade,
+    constraint fk_entry_category_category
+        foreign key (category_id) references wiki_category(id) on delete cascade,
+    constraint uk_entry_category unique (entry_id, category_id)
+);
+
 create index if not exists idx_entry_title
     on entry(title);
 
@@ -105,3 +125,9 @@ create index if not exists idx_entry_audit_log_operator_id
 
 create index if not exists idx_entry_audit_log_created_at
     on entry_audit_log(created_at desc);
+
+create index if not exists idx_entry_category_entry_id
+    on entry_category(entry_id);
+
+create index if not exists idx_entry_category_category_id
+    on entry_category(category_id);

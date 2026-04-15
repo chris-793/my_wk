@@ -19,20 +19,28 @@ import com.rfgz.mywiki.modules.wiki.dto.EntryRollbackRequest;
 import com.rfgz.mywiki.modules.wiki.dto.EntrySummaryResponse;
 import com.rfgz.mywiki.modules.wiki.dto.EntryUpdateRequest;
 import com.rfgz.mywiki.modules.wiki.dto.EntryVersionResponse;
+import com.rfgz.mywiki.modules.wiki.dto.WikiCategoryDetailResponse;
+import com.rfgz.mywiki.modules.wiki.dto.WikiCategoryOptionResponse;
+import com.rfgz.mywiki.modules.wiki.dto.WikiCategoryRefResponse;
 import com.rfgz.mywiki.modules.wiki.entity.Entry;
 import com.rfgz.mywiki.modules.wiki.entity.EntryAuditLog;
+import com.rfgz.mywiki.modules.wiki.entity.EntryCategory;
 import com.rfgz.mywiki.modules.wiki.entity.EntryLink;
 import com.rfgz.mywiki.modules.wiki.entity.EntryVersion;
+import com.rfgz.mywiki.modules.wiki.entity.WikiCategory;
 import com.rfgz.mywiki.modules.wiki.mapper.EntryAuditLogMapper;
+import com.rfgz.mywiki.modules.wiki.mapper.EntryCategoryMapper;
 import com.rfgz.mywiki.modules.wiki.mapper.EntryLinkMapper;
 import com.rfgz.mywiki.modules.wiki.mapper.EntryMapper;
 import com.rfgz.mywiki.modules.wiki.mapper.EntryVersionMapper;
+import com.rfgz.mywiki.modules.wiki.mapper.WikiCategoryMapper;
 import com.rfgz.mywiki.modules.wiki.service.EntryService;
 import java.net.URLEncoder;
 import java.nio.charset.StandardCharsets;
 import java.time.LocalDateTime;
 import java.util.ArrayList;
 import java.util.Collections;
+import java.util.Comparator;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -53,16 +61,22 @@ public class EntryServiceImpl extends ServiceImpl<EntryMapper, Entry> implements
     private final EntryVersionMapper entryVersionMapper;
     private final EntryAuditLogMapper entryAuditLogMapper;
     private final EntryLinkMapper entryLinkMapper;
+    private final WikiCategoryMapper wikiCategoryMapper;
+    private final EntryCategoryMapper entryCategoryMapper;
 
     /** 初始化词条服务所需的版本与审计依赖。 */
     public EntryServiceImpl(
         EntryVersionMapper entryVersionMapper,
         EntryAuditLogMapper entryAuditLogMapper,
-        EntryLinkMapper entryLinkMapper
+        EntryLinkMapper entryLinkMapper,
+        WikiCategoryMapper wikiCategoryMapper,
+        EntryCategoryMapper entryCategoryMapper
     ) {
         this.entryVersionMapper = entryVersionMapper;
         this.entryAuditLogMapper = entryAuditLogMapper;
         this.entryLinkMapper = entryLinkMapper;
+        this.wikiCategoryMapper = wikiCategoryMapper;
+        this.entryCategoryMapper = entryCategoryMapper;
     }
 
     @Override
@@ -103,6 +117,7 @@ public class EntryServiceImpl extends ServiceImpl<EntryMapper, Entry> implements
 
         entry.setCurrentVersionId(version.getId());
         updateById(entry);
+        syncEntryCategories(entry.getId(), request.getCategories(), now);
         syncEntryLinks(entry, request.getContentMarkdown(), now);
 
         insertAuditLog(entry.getId(), version.getId(), "CREATE", currentUserId, request.getSummary(), now);
@@ -114,6 +129,10 @@ public class EntryServiceImpl extends ServiceImpl<EntryMapper, Entry> implements
     /** 基于模板批量创建一组新词条，并返回逐条处理结果。 */
     public EntryBatchCreateResponse batchCreateEntries(EntryBatchCreateRequest request) {
         EntryDetailResponse templateDetail = getEntryDetailBySlug(request.getTemplateSlug());
+        List<String> templateCategories = resolveTemplateDefaultCategories(
+            request.getTemplateSlug(),
+            extractCategoryNames(templateDetail.getCategories())
+        );
         List<EntryBatchCreateItemResponse> items = new ArrayList<>();
         int createdCount = 0;
         int skippedCount = 0;
@@ -147,7 +166,8 @@ public class EntryServiceImpl extends ServiceImpl<EntryMapper, Entry> implements
             createRequest.setTitle(title);
             createRequest.setSlug(finalSlug);
             createRequest.setContentMarkdown(buildMarkdownFromTemplate(templateDetail.getContentMarkdown(), title));
-            createRequest.setSummary(buildBatchSummary(itemRequest.getSummary(), templateDetail.getTitle()));
+            createRequest.setSummary(buildBatchSummary(itemRequest.getSummary(), templateDetail.getSummary(), templateDetail.getTitle()));
+            createRequest.setCategories(resolveBatchCategories(itemRequest.getCategories(), templateCategories));
             createRequest.setStatus(resolveStatus(request.getStatus(), "DRAFT"));
 
             EntryDetailResponse createdEntry = createEntry(createRequest);
@@ -198,6 +218,9 @@ public class EntryServiceImpl extends ServiceImpl<EntryMapper, Entry> implements
         entry.setCurrentVersionId(newVersion.getId());
         entry.setUpdatedAt(now);
         updateById(entry);
+        if (request.getCategories() != null) {
+            syncEntryCategories(entryId, request.getCategories(), now);
+        }
         syncEntryLinks(entry, request.getContentMarkdown(), now);
 
         insertAuditLog(entryId, newVersion.getId(), "UPDATE", currentUserId, request.getSummary(), now);
@@ -309,6 +332,7 @@ public class EntryServiceImpl extends ServiceImpl<EntryMapper, Entry> implements
     /** 按关键字、状态和分页条件查询词条列表。 */
     public EntryListResponse listEntries(
         String keyword,
+        String category,
         String status,
         Boolean publishedOnly,
         String sortBy,
@@ -318,10 +342,10 @@ public class EntryServiceImpl extends ServiceImpl<EntryMapper, Entry> implements
     ) {
         int safePage = normalizePage(page);
         int safePageSize = normalizePageSize(pageSize);
-        long total = count(buildEntryListQuery(keyword, status, publishedOnly));
+        long total = count(buildEntryListQuery(keyword, category, status, publishedOnly));
         int offset = (safePage - 1) * safePageSize;
 
-        LambdaQueryWrapper<Entry> queryWrapper = buildEntryListQuery(keyword, status, publishedOnly);
+        LambdaQueryWrapper<Entry> queryWrapper = buildEntryListQuery(keyword, category, status, publishedOnly);
         applySorting(queryWrapper, sortBy, sortOrder);
 
         List<EntrySummaryResponse> items = list(queryWrapper
@@ -339,6 +363,77 @@ public class EntryServiceImpl extends ServiceImpl<EntryMapper, Entry> implements
         response.setTotalPages(total == 0 ? 0 : (total + safePageSize - 1) / safePageSize);
         response.setHasNext((long) safePage * safePageSize < total);
         return response;
+    }
+
+    @Override
+    /** 返回分类候选与热门分类数据，供搜索页和编辑页快速选择。 */
+    public List<WikiCategoryOptionResponse> listCategories(String keyword, Integer limit) {
+        int safeLimit = limit == null || limit < 1 ? 20 : Math.min(limit, 100);
+        LambdaQueryWrapper<WikiCategory> queryWrapper = new LambdaQueryWrapper<>();
+        if (StringUtils.hasText(keyword)) {
+            queryWrapper.like(WikiCategory::getName, keyword.trim());
+        }
+
+        List<WikiCategory> categories = wikiCategoryMapper.selectList(queryWrapper);
+        if (categories.isEmpty()) {
+            return List.of();
+        }
+
+        List<Long> categoryIds = categories.stream()
+            .map(WikiCategory::getId)
+            .filter(Objects::nonNull)
+            .toList();
+
+        Map<Long, Long> entryCountByCategoryId = entryCategoryMapper.selectList(
+            new LambdaQueryWrapper<EntryCategory>().in(EntryCategory::getCategoryId, categoryIds)
+        ).stream()
+            .collect(java.util.stream.Collectors.groupingBy(
+                EntryCategory::getCategoryId,
+                java.util.stream.Collectors.counting()
+            ));
+
+        return categories.stream()
+            .map(categoryItem -> buildCategoryOption(categoryItem, entryCountByCategoryId.getOrDefault(categoryItem.getId(), 0L)))
+            .sorted(Comparator
+                .comparing(WikiCategoryOptionResponse::getEntryCount, Comparator.reverseOrder())
+                .thenComparing(WikiCategoryOptionResponse::getName))
+            .limit(safeLimit)
+            .toList();
+    }
+
+    @Override
+    /** 按分类 slug 返回分类详情与分页词条列表，供分类页直接展示。 */
+    public WikiCategoryDetailResponse getCategoryDetail(
+        String slug,
+        String status,
+        Boolean publishedOnly,
+        String sortBy,
+        String sortOrder,
+        Integer page,
+        Integer pageSize
+    ) {
+        WikiCategory category = getCategoryBySlugOrThrow(slug);
+        int safePage = normalizePage(page);
+        int safePageSize = normalizePageSize(pageSize);
+        List<Long> entryIds = findEntryIdsByCategoryId(category.getId());
+        if (entryIds.isEmpty()) {
+            return buildCategoryDetailResponse(category, List.of(), 0, safePage, safePageSize);
+        }
+
+        LambdaQueryWrapper<Entry> queryWrapper = buildEntryListQuery(null, null, status, publishedOnly)
+            .in(Entry::getId, entryIds);
+        long total = count(queryWrapper);
+        applySorting(queryWrapper, sortBy, sortOrder);
+        int offset = (safePage - 1) * safePageSize;
+
+        List<EntrySummaryResponse> items = list(queryWrapper
+            .last("limit " + safePageSize + " offset " + offset)
+        ).stream()
+            .map(this::buildSummary)
+            .filter(Objects::nonNull)
+            .toList();
+
+        return buildCategoryDetailResponse(category, items, total, safePage, safePageSize);
     }
 
     @Override
@@ -429,6 +524,7 @@ public class EntryServiceImpl extends ServiceImpl<EntryMapper, Entry> implements
 
     /** 组合词条主表与版本表数据生成详情响应。 */
     private EntryDetailResponse buildDetail(Entry entry, EntryVersion version) {
+        List<WikiCategoryRefResponse> categories = listEntryCategories(entry.getId());
         EntryDetailResponse response = new EntryDetailResponse();
         response.setId(entry.getId());
         response.setTitle(version.getTitleSnapshot());
@@ -438,6 +534,7 @@ public class EntryServiceImpl extends ServiceImpl<EntryMapper, Entry> implements
         response.setContentMarkdown(version.getContentMarkdown());
         response.setContentHtml(version.getContentHtml());
         response.setSummary(version.getSummary());
+        response.setCategories(categories);
         response.setCreatorId(entry.getCreatorId());
         response.setEditorId(version.getEditorId());
         response.setReferencedBy(findReferencedByEntries(entry.getId()));
@@ -461,6 +558,35 @@ public class EntryServiceImpl extends ServiceImpl<EntryMapper, Entry> implements
         return response;
     }
 
+    /** 构造搜索页使用的分类候选对象，附带当前分类下的词条数量。 */
+    private WikiCategoryOptionResponse buildCategoryOption(WikiCategory category, Long entryCount) {
+        WikiCategoryOptionResponse response = new WikiCategoryOptionResponse();
+        response.setName(category.getName());
+        response.setSlug(category.getSlug());
+        response.setEntryCount(entryCount);
+        return response;
+    }
+
+    /** 组装分类页响应，统一维护分页字段与分类基础信息。 */
+    private WikiCategoryDetailResponse buildCategoryDetailResponse(
+        WikiCategory category,
+        List<EntrySummaryResponse> items,
+        long total,
+        int page,
+        int pageSize
+    ) {
+        WikiCategoryDetailResponse response = new WikiCategoryDetailResponse();
+        response.setName(category.getName());
+        response.setSlug(category.getSlug());
+        response.setEntryCount(total);
+        response.setItems(items);
+        response.setPage(page);
+        response.setPageSize(pageSize);
+        response.setTotalPages(total == 0 ? 0 : (total + pageSize - 1) / pageSize);
+        response.setHasNext((long) page * pageSize < total);
+        return response;
+    }
+
     /** 将词条实体转换为搜索页摘要对象。 */
     private EntrySummaryResponse buildSummary(Entry entry) {
         EntryVersion version = getCurrentVersion(entry);
@@ -471,8 +597,134 @@ public class EntryServiceImpl extends ServiceImpl<EntryMapper, Entry> implements
         response.setStatus(entry.getStatus());
         response.setCurrentVersion(version.getVersionNo());
         response.setSummary(version.getSummary());
+        response.setCategories(listEntryCategories(entry.getId()));
         response.setUpdatedAt(entry.getUpdatedAt());
         return response;
+    }
+
+    /** 读取词条当前绑定的分类名称列表，供详情页与搜索摘要统一展示。 */
+    /** Load category refs for entry responses so the UI can navigate by stable category slugs. */
+    private List<WikiCategoryRefResponse> listEntryCategories(Long entryId) {
+        if (entryId == null) {
+            return List.of();
+        }
+
+        List<EntryCategory> entryCategories = entryCategoryMapper.selectList(
+            new LambdaQueryWrapper<EntryCategory>().eq(EntryCategory::getEntryId, entryId)
+        );
+        if (entryCategories.isEmpty()) {
+            return List.of();
+        }
+
+        List<Long> categoryIds = entryCategories.stream()
+            .map(EntryCategory::getCategoryId)
+            .filter(Objects::nonNull)
+            .distinct()
+            .toList();
+        if (categoryIds.isEmpty()) {
+            return List.of();
+        }
+
+        return wikiCategoryMapper.selectBatchIds(categoryIds).stream()
+            .filter(Objects::nonNull)
+            .filter(category -> StringUtils.hasText(category.getName()) && StringUtils.hasText(category.getSlug()))
+            .sorted(Comparator.comparing(WikiCategory::getName))
+            .map(this::buildCategoryRef)
+            .toList();
+    }
+
+    /** 按分类主键反查所有词条 ID，供分类页与搜索筛选共用。 */
+    /** Build a lightweight category object for entry detail and summary responses. */
+    private WikiCategoryRefResponse buildCategoryRef(WikiCategory category) {
+        WikiCategoryRefResponse response = new WikiCategoryRefResponse();
+        response.setName(category.getName());
+        response.setSlug(category.getSlug());
+        return response;
+    }
+
+    /** Extract plain category names for creation flows that still persist names instead of refs. */
+    private List<String> extractCategoryNames(List<WikiCategoryRefResponse> categories) {
+        if (categories == null || categories.isEmpty()) {
+            return List.of();
+        }
+
+        return categories.stream()
+            .filter(Objects::nonNull)
+            .map(WikiCategoryRefResponse::getName)
+            .filter(StringUtils::hasText)
+            .distinct()
+            .sorted(Comparator.naturalOrder())
+            .toList();
+    }
+
+    /** Find entry ids by category id for both category pages and search filtering. */
+    private List<Long> findEntryIdsByCategoryId(Long categoryId) {
+        if (categoryId == null) {
+            return List.of();
+        }
+
+        return entryCategoryMapper.selectList(
+            new LambdaQueryWrapper<EntryCategory>().eq(EntryCategory::getCategoryId, categoryId)
+        ).stream()
+            .map(EntryCategory::getEntryId)
+            .filter(Objects::nonNull)
+            .distinct()
+            .toList();
+    }
+
+    /** 同步词条分类关系，批量创建和模板套用都通过这里落库。 */
+    private void syncEntryCategories(Long entryId, List<String> categories, LocalDateTime now) {
+        if (entryId == null) {
+            return;
+        }
+
+        entryCategoryMapper.delete(new LambdaQueryWrapper<EntryCategory>().eq(EntryCategory::getEntryId, entryId));
+        List<String> normalizedCategories = normalizeCategories(categories);
+        if (normalizedCategories.isEmpty()) {
+            return;
+        }
+
+        for (String categoryName : normalizedCategories) {
+            WikiCategory category = findOrCreateCategory(categoryName, now);
+            EntryCategory relation = new EntryCategory();
+            relation.setEntryId(entryId);
+            relation.setCategoryId(category.getId());
+            relation.setCreatedAt(now);
+            entryCategoryMapper.insert(relation);
+        }
+    }
+
+    /** 规范化分类输入，去重并清理空白，避免落库重复垃圾值。 */
+    private List<String> normalizeCategories(List<String> categories) {
+        if (categories == null || categories.isEmpty()) {
+            return List.of();
+        }
+
+        return categories.stream()
+            .filter(Objects::nonNull)
+            .map(String::trim)
+            .filter(StringUtils::hasText)
+            .distinct()
+            .sorted(Comparator.naturalOrder())
+            .toList();
+    }
+
+    /** 查找或创建分类主数据，保证后续词条关系可以稳定复用。 */
+    private WikiCategory findOrCreateCategory(String categoryName, LocalDateTime now) {
+        WikiCategory existedCategory = wikiCategoryMapper.selectOne(
+            new LambdaQueryWrapper<WikiCategory>().eq(WikiCategory::getName, categoryName)
+        );
+        if (existedCategory != null) {
+            return existedCategory;
+        }
+
+        WikiCategory category = new WikiCategory();
+        category.setName(categoryName);
+        category.setSlug(generateCategorySlug(categoryName));
+        category.setCreatedAt(now);
+        category.setUpdatedAt(now);
+        wikiCategoryMapper.insert(category);
+        return category;
     }
 
     /** 同步当前词条正文里的内部链接关系。 */
@@ -713,6 +965,15 @@ public class EntryServiceImpl extends ServiceImpl<EntryMapper, Entry> implements
             .replace(" ", "-");
     }
 
+    /** 统一生成分类 slug，便于分类主数据复用与后续扩展。 */
+    private String generateCategorySlug(String categoryName) {
+        String normalized = normalizeSlug(categoryName)
+            .replaceAll("[^\\p{IsAlphabetic}\\p{IsDigit}-]+", "-")
+            .replaceAll("-{2,}", "-")
+            .replaceAll("^-|-$", "");
+        return StringUtils.hasText(normalized) ? normalized : "category";
+    }
+
     /** 判断当前系统中是否已经存在同名且未删除的词条。 */
     private boolean existsActiveEntryByTitle(String title) {
         return lambdaQuery()
@@ -752,6 +1013,7 @@ public class EntryServiceImpl extends ServiceImpl<EntryMapper, Entry> implements
     }
 
     /** 为批量创建生成默认的创建说明文案。 */
+    /*
     private String buildBatchSummary(String summary, String templateTitle) {
         if (StringUtils.hasText(summary)) {
             return summary.trim();
@@ -760,9 +1022,106 @@ public class EntryServiceImpl extends ServiceImpl<EntryMapper, Entry> implements
     }
 
     /** 组装搜索列表的基础查询条件。 */
-    private LambdaQueryWrapper<Entry> buildEntryListQuery(String keyword, String status, Boolean publishedOnly) {
+    /** 批量创建优先使用单条说明，其次继承模板摘要，最后回退到通用说明。 */
+    /*
+    private String buildBatchSummary(String summary, String templateSummary, String templateTitle) {
+        if (StringUtils.hasText(summary)) {
+            return summary.trim();
+        }
+        if (StringUtils.hasText(templateSummary)) {
+            return templateSummary.trim();
+        }
+        return "基于模板《" + templateTitle + "》批量创建";
+    }
+    */
+
+    /** 合并单条覆盖分类与模板默认分类，确保批量创建可稳定继承模板分类。 */
+    /*
+    private List<String> resolveBatchCategories(List<String> itemCategories, List<String> templateCategories) {
+        List<String> normalizedItemCategories = normalizeCategories(itemCategories);
+        if (!normalizedItemCategories.isEmpty()) {
+            return normalizedItemCategories;
+        }
+        return normalizeCategories(templateCategories);
+    }
+    */
+
+    /** 优先使用模板自身分类，老数据缺失时回退到内置模板分类。 */
+    /*
+    private List<String> resolveTemplateDefaultCategories(String templateSlug, List<String> templateCategories) {
+        List<String> normalizedTemplateCategories = normalizeCategories(templateCategories);
+        if (!normalizedTemplateCategories.isEmpty()) {
+            return normalizedTemplateCategories;
+        }
+
+        return switch (templateSlug) {
+            case "animal-town-template-character-sheet" -> List.of("动物迷城", "角色");
+            case "animal-town-template-map-node" -> List.of("动物迷城", "地图");
+            case "animal-town-template-quest-flow" -> List.of("动物迷城", "任务");
+            case "animal-town-template-ending-requirements" -> List.of("动物迷城", "结局");
+            default -> List.of();
+        };
+    }
+    */
+
+    /*
+    */
+
+    /** 为批量创建保留兼容的默认说明文案。 */
+    private String buildBatchSummary(String summary, String templateTitle) {
+        if (StringUtils.hasText(summary)) {
+            return summary.trim();
+        }
+        return "基于模板《" + templateTitle + "》批量创建";
+    }
+
+    /** 批量创建优先使用单条说明，其次继承模板摘要，最后回退到通用说明。 */
+    private String buildBatchSummary(String summary, String templateSummary, String templateTitle) {
+        if (StringUtils.hasText(summary)) {
+            return summary.trim();
+        }
+        if (StringUtils.hasText(templateSummary)) {
+            return templateSummary.trim();
+        }
+        return "基于模板《" + templateTitle + "》批量创建";
+    }
+
+    /** 合并单条覆盖分类与模板默认分类，确保批量创建可稳定继承模板分类。 */
+    private List<String> resolveBatchCategories(List<String> itemCategories, List<String> templateCategories) {
+        List<String> normalizedItemCategories = normalizeCategories(itemCategories);
+        if (!normalizedItemCategories.isEmpty()) {
+            return normalizedItemCategories;
+        }
+        return normalizeCategories(templateCategories);
+    }
+
+    /** 优先使用模板自身分类，老数据缺失时回退到内置模板分类。 */
+    private List<String> resolveTemplateDefaultCategories(String templateSlug, List<String> templateCategories) {
+        List<String> normalizedTemplateCategories = normalizeCategories(templateCategories);
+        if (!normalizedTemplateCategories.isEmpty()) {
+            return normalizedTemplateCategories;
+        }
+
+        if ("animal-town-template-character-sheet".equals(templateSlug)) {
+            return List.of("动物迷城", "角色");
+        }
+        if ("animal-town-template-map-node".equals(templateSlug)) {
+            return List.of("动物迷城", "地图");
+        }
+        if ("animal-town-template-quest-flow".equals(templateSlug)) {
+            return List.of("动物迷城", "任务");
+        }
+        if ("animal-town-template-ending-requirements".equals(templateSlug)) {
+            return List.of("动物迷城", "结局");
+        }
+        return List.of();
+    }
+
+    private LambdaQueryWrapper<Entry> buildEntryListQuery(String keyword, String category, String status, Boolean publishedOnly) {
         LambdaQueryWrapper<Entry> queryWrapper = new LambdaQueryWrapper<Entry>()
             .isNull(Entry::getDeletedAt);
+
+        applyCategoryFilter(queryWrapper, category);
 
         if (Boolean.TRUE.equals(publishedOnly)) {
             queryWrapper.eq(Entry::getStatus, "PUBLISHED");
@@ -779,6 +1138,54 @@ public class EntryServiceImpl extends ServiceImpl<EntryMapper, Entry> implements
         }
 
         return queryWrapper;
+    }
+
+    /** 为搜索列表追加分类过滤，分类不存在时直接返回空结果。 */
+    private void applyCategoryFilter(LambdaQueryWrapper<Entry> queryWrapper, String category) {
+        if (!StringUtils.hasText(category)) {
+            return;
+        }
+
+        List<Long> entryIds = findEntryIdsByCategory(category);
+        if (entryIds.isEmpty()) {
+            queryWrapper.eq(Entry::getId, -1L);
+            return;
+        }
+        queryWrapper.in(Entry::getId, entryIds);
+    }
+
+    /** 根据分类名称反查词条 ID 列表，供搜索过滤复用。 */
+    private List<Long> findEntryIdsByCategory(String category) {
+        String normalizedCategory = category.trim();
+        if (!StringUtils.hasText(normalizedCategory)) {
+            return List.of();
+        }
+
+        WikiCategory matchedCategory = wikiCategoryMapper.selectOne(
+            new LambdaQueryWrapper<WikiCategory>().eq(WikiCategory::getName, normalizedCategory)
+        );
+        if (matchedCategory == null) {
+            return List.of();
+        }
+
+        return entryCategoryMapper.selectList(
+            new LambdaQueryWrapper<EntryCategory>().eq(EntryCategory::getCategoryId, matchedCategory.getId())
+        ).stream()
+            .map(EntryCategory::getEntryId)
+            .filter(Objects::nonNull)
+            .distinct()
+            .toList();
+    }
+
+    /** 根据分类 slug 读取分类主数据，分类页不存在时直接报错。 */
+    private WikiCategory getCategoryBySlugOrThrow(String slug) {
+        WikiCategory category = wikiCategoryMapper.selectOne(
+            new LambdaQueryWrapper<WikiCategory>().eq(WikiCategory::getSlug, slug)
+        );
+        if (category == null) {
+            throw new BizException("分类不存在");
+        }
+        return category;
     }
 
     /** 规范化分页页码，避免非法页数。 */

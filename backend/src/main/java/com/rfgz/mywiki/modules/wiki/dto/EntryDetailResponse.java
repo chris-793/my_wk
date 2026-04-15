@@ -23,6 +23,8 @@ public class EntryDetailResponse {
 
     private String summary;
 
+    private List<WikiCategoryRefResponse> categories;
+
     private Long creatorId;
 
     private Long editorId;

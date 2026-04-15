@@ -12,6 +12,8 @@ import com.rfgz.mywiki.modules.wiki.dto.EntryPreviewResponse;
 import com.rfgz.mywiki.modules.wiki.dto.EntryRollbackRequest;
 import com.rfgz.mywiki.modules.wiki.dto.EntryUpdateRequest;
 import com.rfgz.mywiki.modules.wiki.dto.EntryVersionResponse;
+import com.rfgz.mywiki.modules.wiki.dto.WikiCategoryDetailResponse;
+import com.rfgz.mywiki.modules.wiki.dto.WikiCategoryOptionResponse;
 import com.rfgz.mywiki.modules.wiki.entity.Entry;
 import java.util.List;
 
@@ -37,6 +39,19 @@ public interface EntryService extends IService<Entry> {
 
     EntryListResponse listEntries(
         String keyword,
+        String category,
+        String status,
+        Boolean publishedOnly,
+        String sortBy,
+        String sortOrder,
+        Integer page,
+        Integer pageSize
+    );
+
+    List<WikiCategoryOptionResponse> listCategories(String keyword, Integer limit);
+
+    WikiCategoryDetailResponse getCategoryDetail(
+        String slug,
         String status,
         Boolean publishedOnly,
         String sortBy,

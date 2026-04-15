@@ -18,6 +18,27 @@ Recommended:
 8. If you want second-level `动物迷城` system subpages, then run:
    `10-animal-town-systems-subpages-seed.sql`
 
+9. If you want default categories for template pages, then run:
+   `11-animal-town-template-category-seed.sql`
+10. If you want the first batch of readable Animal Town content pages, then run:
+   `12-animal-town-first-batch-content-seed.sql`
+11. If you want the second batch of readable Animal Town subpages, then run:
+   `13-animal-town-second-batch-content-seed.sql`
+12. If you want the third batch of readable Animal Town subpages, then run:
+   `14-animal-town-third-batch-content-seed.sql`
+13. If you want the fourth batch of readable Animal Town system overview pages, then run:
+   `15-animal-town-fourth-batch-content-seed.sql`
+14. If you want the fifth batch of readable Animal Town detail pages, then run:
+   `16-animal-town-fifth-batch-content-seed.sql`
+15. If you want the sixth batch of readable Animal Town detail pages, then run:
+   `17-animal-town-sixth-batch-content-seed.sql`
+16. If you want the seventh batch of readable Animal Town item pages, then run:
+   `18-animal-town-seventh-batch-content-seed.sql`
+17. If you want the eighth batch of semi-structured Animal Town core pages, then run:
+   `19-animal-town-eighth-batch-content-seed.sql`
+18. If you want the ninth batch of note-style Animal Town core pages, then run:
+   `20-animal-town-ninth-batch-content-seed.sql`
+
 Database:
 
 - `PostgreSQL`
